@@ -1,0 +1,9 @@
+node_modules
+.next
+out
+.env.local
+.env
+*.log
+public/artifacts/*
+!public/artifacts/.gitkeep
+.DS_Store

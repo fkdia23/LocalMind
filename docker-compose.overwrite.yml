@@ -1,0 +1,48 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: localmind_ollama
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+    restart: unless-stopped
+
+  db:
+    image: postgres:15-alpine
+    container_name: localmind_db
+    environment:
+      POSTGRES_DB: localmind
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build: .
+    container_name: localmind_app
+    environment:
+      DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@db:5432/localmind
+      OLLAMA_BASE_URL: http://ollama:11434
+      NEXT_PUBLIC_OLLAMA_URL: http://ollama:11434
+      DEFAULT_MODEL: ${DEFAULT_MODEL}
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - artifacts_storage:/app/public/artifacts
+    restart: unless-stopped
+
+volumes:
+  ollama_data:
+  postgres_data:
+  artifacts_storage:

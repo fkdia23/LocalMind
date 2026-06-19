@@ -1,0 +1,46 @@
+services:
+  # NOTE: Pas de service "ollama" ici.
+  # On réutilise le conteneur Ollama déjà lancé sur la machine hôte
+  # (port 11434 publié, modèles déjà installés).
+  #   - App en local (npm run dev)  -> http://localhost:11434
+  #   - App dans Docker (ci-dessous) -> http://host.docker.internal:11434
+
+  db:
+    image: postgres:15-alpine
+    container_name: localmind_db
+    environment:
+      POSTGRES_DB: localmind
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # app:
+  #   build: .
+  #   container_name: localmind_app
+  #   environment:
+  #     DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@db:5432/localmind
+  #     OLLAMA_BASE_URL: http://host.docker.internal:11434
+  #     NEXT_PUBLIC_OLLAMA_URL: http://host.docker.internal:11434
+  #     DEFAULT_MODEL: ${DEFAULT_MODEL}
+  #   extra_hosts:
+  #     - "host.docker.internal:host-gateway"
+  #   ports:
+  #     - "3000:3000"
+  #   depends_on:
+  #     db:
+  #       condition: service_healthy
+  #   volumes:
+  #     - artifacts_storage:/app/public/artifacts
+  #   restart: unless-stopped
+
+volumes:
+  postgres_data:
+  # artifacts_storage:
