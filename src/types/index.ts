@@ -9,7 +9,34 @@ export interface Message {
   content: string;
   artifactUrl?: string | null;
   artifactType?: string | null;
+  /** Bloc de clarification attaché à un message assistant (two-pass). */
+  clarification?: ClarifyState | null;
   createdAt: string;
+}
+
+/* ── Clarification (two-pass prompting) ─────────────────────────────── */
+
+export interface ClarifyQuestion {
+  id: string;
+  label: string;
+  /** 2 à 4 options courtes proposées en chips. */
+  options: string[];
+  /** Autorise l'option « Autre… » avec saisie libre. */
+  allowOther: boolean;
+}
+
+export interface ClarifyResult {
+  needsClarification: boolean;
+  reason: string;
+  questions: ClarifyQuestion[];
+}
+
+/** État persisté/affiché d'un bloc de clarification. */
+export interface ClarifyState {
+  questions: ClarifyQuestion[];
+  answered: boolean;
+  /** Réponses retenues, indexées par id de question. */
+  answers?: Record<string, string>;
 }
 
 export interface Conversation {
@@ -69,6 +96,14 @@ export interface SSEArtifactStartEvent {
   conversationId: string;
 }
 
+export interface SSEClarificationEvent {
+  type: "clarification";
+  /** Courte intro affichée au-dessus des questions. */
+  intro: string;
+  questions: ClarifyQuestion[];
+  conversationId: string;
+}
+
 export interface SSEDoneEvent {
   type: "done";
   fullContent: string;
@@ -85,5 +120,6 @@ export interface SSEErrorEvent {
 export type SSEEvent =
   | SSETokenEvent
   | SSEArtifactStartEvent
+  | SSEClarificationEvent
   | SSEDoneEvent
   | SSEErrorEvent;

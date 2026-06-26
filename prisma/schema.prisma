@@ -24,6 +24,7 @@ model Message {
   content        String       @db.Text
   artifactUrl    String?
   artifactType   String?
+  clarification  String?      @db.Text
   createdAt      DateTime     @default(now())
 
   @@index([conversationId])

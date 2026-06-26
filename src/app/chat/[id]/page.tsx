@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import { ChatContainer } from "@/components/chat/ChatContainer";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { ArtifactPanel } from "@/components/artifacts/ArtifactPanel";
-import type { Message } from "@/types";
+import type { ClarifyState, Message } from "@/types";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +28,7 @@ export default async function ExistingChatPage({ params }: PageProps) {
     content: m.content,
     artifactUrl: m.artifactUrl,
     artifactType: m.artifactType,
+    clarification: parseClarification(m.clarification),
     createdAt: m.createdAt.toISOString(),
   }));
 
@@ -41,4 +42,16 @@ export default async function ExistingChatPage({ params }: PageProps) {
       <ArtifactPanel />
     </div>
   );
+}
+
+/** Désérialise le bloc de clarification persisté (JSON en base). */
+function parseClarification(raw: string | null): ClarifyState | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as ClarifyState;
+    if (!Array.isArray(parsed.questions)) return null;
+    return { ...parsed, answered: parsed.answered ?? false };
+  } catch {
+    return null;
+  }
 }

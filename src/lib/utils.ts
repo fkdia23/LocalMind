@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import type { ArtifactSection } from "@/types";
+import type { ArtifactSection, ClarifyQuestion } from "@/types";
 
 /** Fusion de classes Tailwind (pattern shadcn/ui). */
 export function cn(...inputs: ClassValue[]): string {
@@ -92,6 +92,26 @@ function stripInlineMd(text: string): string {
     .replace(/`([^`]*)`/g, "$1")
     .replace(/^\s*[-*+]\s+/, "• ")
     .replace(/^\s*\d+\.\s+/, (m) => m.trim() + " ");
+}
+
+/**
+ * Passe 2 du two-pass prompting : formate les réponses de l'utilisateur en
+ * un message `user` concis, ajouté à l'historique avant la génération réelle.
+ */
+export function buildEnrichedAnswer(
+  questions: ClarifyQuestion[],
+  answers: Record<string, string>,
+): string {
+  const parts = questions
+    .map((q) => {
+      const value = answers[q.id]?.trim();
+      if (!value) return null;
+      const label = q.label.replace(/\s*[?:]\s*$/, "");
+      return `${label} : ${value}`;
+    })
+    .filter((p): p is string => p !== null);
+
+  return parts.length ? `${parts.join(". ")}.` : "";
 }
 
 /**

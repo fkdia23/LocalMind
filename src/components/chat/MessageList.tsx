@@ -3,18 +3,24 @@
 import * as React from "react";
 import { MessageBubble } from "@/components/chat/MessageBubble";
 import { LoadingMessage } from "@/components/chat/LoadingMessage";
-import type { IntentType, Message } from "@/types";
+import type { ClarifyQuestion, IntentType, Message } from "@/types";
 
 interface MessageListProps {
   messages: Message[];
   isStreaming: boolean;
   intent: IntentType;
+  onSubmitClarification: (
+    messageId: string,
+    questions: ClarifyQuestion[],
+    answers: Record<string, string>,
+  ) => void | Promise<void>;
 }
 
 export function MessageList({
   messages,
   isStreaming,
   intent,
+  onSubmitClarification,
 }: MessageListProps) {
   const bottomRef = React.useRef<HTMLDivElement>(null);
 
@@ -38,6 +44,8 @@ export function MessageList({
               key={message.id}
               message={message}
               isStreaming={isStreaming && isLast && message.role === "assistant"}
+              isLast={isLast}
+              onSubmitClarification={onSubmitClarification}
             />
           );
         })}

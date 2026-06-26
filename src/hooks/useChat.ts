@@ -5,8 +5,13 @@ import { v4 as uuidv4 } from "uuid";
 import { useChatStore } from "@/stores/chatStore";
 import { detectIntent } from "@/lib/intent";
 import { parseSSEBuffer } from "@/lib/sse";
-import { extractCodeBlock } from "@/lib/utils";
-import type { Artifact, IntentType, Message } from "@/types";
+import { buildEnrichedAnswer, extractCodeBlock } from "@/lib/utils";
+import type {
+  Artifact,
+  ClarifyQuestion,
+  IntentType,
+  Message,
+} from "@/types";
 
 interface UseChatOptions {
   initialMessages?: Message[];
@@ -15,12 +20,23 @@ interface UseChatOptions {
   onConversationCreated?: (id: string) => void;
 }
 
+interface StreamOptions {
+  skipClarification?: boolean;
+  clarificationAnswers?: Record<string, string>;
+  intentHint?: IntentType;
+}
+
 interface UseChatReturn {
   messages: Message[];
   isStreaming: boolean;
   currentIntent: IntentType;
   artifact: Artifact | null;
   sendMessage: (text: string) => Promise<void>;
+  submitClarification: (
+    messageId: string,
+    questions: ClarifyQuestion[],
+    answers: Record<string, string>,
+  ) => Promise<void>;
   error: string | null;
 }
 
@@ -31,6 +47,9 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
   const { initialMessages = [], onConversationCreated } = options;
 
   const [messages, setMessages] = useState<Message[]>(initialMessages);
+  // Miroir des messages pour lecture synchrone (retrouver le msg original).
+  const messagesRef = useRef<Message[]>(initialMessages);
+  messagesRef.current = messages;
   const [isStreaming, setIsStreaming] = useState(false);
   const [currentIntent, setCurrentIntent] = useState<IntentType>("chat");
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +64,11 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
   const touchConversation = useChatStore((s) => s.touchConversation);
 
   const streamOnce = useCallback(
-    async (text: string, assistantId: string): Promise<void> => {
+    async (
+      text: string,
+      assistantId: string,
+      opts: StreamOptions = {},
+    ): Promise<void> => {
       const response = await fetch("/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -53,6 +76,9 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
           conversationId: conversationIdRef.current,
           message: text,
           model: selectedModel,
+          skipClarification: opts.skipClarification,
+          clarificationAnswers: opts.clarificationAnswers,
+          intentHint: opts.intentHint,
         }),
       });
 
@@ -102,6 +128,30 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
                 onConversationCreated?.(event.conversationId);
               }
               // L'aperçu se construira à partir du contenu final.
+              break;
+            }
+            case "clarification": {
+              if (
+                event.conversationId &&
+                !conversationIdRef.current
+              ) {
+                conversationIdRef.current = event.conversationId;
+                onConversationCreated?.(event.conversationId);
+              }
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        content: event.intro,
+                        clarification: {
+                          questions: event.questions,
+                          answered: false,
+                        },
+                      }
+                    : m,
+                ),
+              );
               break;
             }
             case "done": {
@@ -238,12 +288,103 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
     [isStreaming, streamOnce],
   );
 
+  const submitClarification = useCallback(
+    async (
+      messageId: string,
+      questions: ClarifyQuestion[],
+      answers: Record<string, string>,
+    ): Promise<void> => {
+      if (isStreaming) return;
+      setError(null);
+
+      // Retrouve le message utilisateur original (juste avant le bloc).
+      const all = messagesRef.current;
+      const idx = all.findIndex((m) => m.id === messageId);
+      let originalText = "";
+      for (let i = idx - 1; i >= 0; i--) {
+        if (all[i].role === "user") {
+          originalText = all[i].content;
+          break;
+        }
+      }
+
+      // Fige le bloc de clarification (état grisé/répondu).
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.clarification
+            ? {
+                ...m,
+                clarification: {
+                  ...m.clarification,
+                  answered: true,
+                  answers,
+                },
+              }
+            : m,
+        ),
+      );
+
+      // Réponses formatées : c'est le nouveau tour `user` visible et persisté.
+      const formatted = buildEnrichedAnswer(questions, answers);
+      const intent = detectIntent(originalText);
+      setCurrentIntent(intent);
+
+      const userMessage: Message = {
+        id: uuidv4(),
+        conversationId: conversationIdRef.current ?? "",
+        role: "user",
+        content: formatted,
+        createdAt: new Date().toISOString(),
+      };
+      const assistantId = uuidv4();
+      const assistantMessage: Message = {
+        id: assistantId,
+        conversationId: conversationIdRef.current ?? "",
+        role: "assistant",
+        content: "",
+        createdAt: new Date().toISOString(),
+      };
+
+      setMessages((prev) => [...prev, userMessage, assistantMessage]);
+      setIsStreaming(true);
+
+      try {
+        await streamOnce(formatted, assistantId, {
+          skipClarification: true,
+          clarificationAnswers: answers,
+          intentHint: intent,
+        });
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Erreur de communication avec le serveur.",
+        );
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId && !m.content
+              ? {
+                  ...m,
+                  content:
+                    "_Une erreur est survenue lors de la génération._",
+                }
+              : m,
+          ),
+        );
+      } finally {
+        setIsStreaming(false);
+      }
+    },
+    [isStreaming, streamOnce],
+  );
+
   return {
     messages,
     isStreaming,
     currentIntent,
     artifact: currentArtifact,
     sendMessage,
+    submitClarification,
     error,
   };
 }

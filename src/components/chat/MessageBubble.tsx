@@ -15,16 +15,28 @@ import {
   ThumbsUp,
 } from "lucide-react";
 import { StreamingCursor } from "@/components/chat/StreamingCursor";
+import { ClarificationCard } from "@/components/chat/ClarificationCard";
 import { useChatStore } from "@/stores/chatStore";
 import { cn, extractCodeBlock } from "@/lib/utils";
-import type { Message } from "@/types";
+import type { ClarifyQuestion, Message } from "@/types";
 
 interface MessageBubbleProps {
   message: Message;
   isStreaming: boolean;
+  isLast?: boolean;
+  onSubmitClarification?: (
+    messageId: string,
+    questions: ClarifyQuestion[],
+    answers: Record<string, string>,
+  ) => void | Promise<void>;
 }
 
-export function MessageBubble({ message, isStreaming }: MessageBubbleProps) {
+export function MessageBubble({
+  message,
+  isStreaming,
+  isLast,
+  onSubmitClarification,
+}: MessageBubbleProps) {
   if (message.role === "user") {
     return (
       <div className="flex justify-end">
@@ -35,10 +47,22 @@ export function MessageBubble({ message, isStreaming }: MessageBubbleProps) {
     );
   }
 
-  return <AssistantMessage message={message} isStreaming={isStreaming} />;
+  return (
+    <AssistantMessage
+      message={message}
+      isStreaming={isStreaming}
+      isLast={isLast}
+      onSubmitClarification={onSubmitClarification}
+    />
+  );
 }
 
-function AssistantMessage({ message, isStreaming }: MessageBubbleProps) {
+function AssistantMessage({
+  message,
+  isStreaming,
+  isLast,
+  onSubmitClarification,
+}: MessageBubbleProps) {
   const [copied, setCopied] = React.useState(false);
   const [feedback, setFeedback] = React.useState<"up" | "down" | null>(null);
   const openArtifact = useChatStore((s) => s.openArtifact);
@@ -119,6 +143,16 @@ function AssistantMessage({ message, isStreaming }: MessageBubbleProps) {
         </ReactMarkdown>
         {isStreaming ? <StreamingCursor /> : null}
       </div>
+
+      {/* Bloc de clarification (two-pass prompting). */}
+      {message.clarification && onSubmitClarification ? (
+        <ClarificationCard
+          messageId={message.id}
+          state={message.clarification}
+          interactive={Boolean(isLast) && !message.clarification.answered}
+          onSubmit={onSubmitClarification}
+        />
+      ) : null}
 
       {/* Carte artifact (document généré). */}
       {message.artifactType &&

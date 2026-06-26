@@ -96,6 +96,47 @@ export async function* streamChat(
   }
 }
 
+interface OllamaChatResponse {
+  message?: { role: string; content: string };
+  error?: string;
+}
+
+/**
+ * Appel de chat NON streamé avec décodage JSON forcé (`format: "json"`).
+ * Utilisé pour la passe de classification (clarification) : déterministe,
+ * plafonné en tokens, et interruptible via `signal`.
+ * Retourne le contenu brut (chaîne JSON) renvoyé par le modèle.
+ */
+export async function chatJSON(
+  messages: OllamaChatMessage[],
+  model: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const response = await fetch(`${OLLAMA_BASE_URL}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal,
+    body: JSON.stringify({
+      model,
+      messages,
+      stream: false,
+      format: "json",
+      options: { temperature: 0, num_predict: 400 },
+    }),
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(
+      `Ollama (classify) a répondu ${response.status} ${text}`.trim(),
+    );
+  }
+
+  const data = (await response.json()) as OllamaChatResponse;
+  if (data.error) throw new Error(data.error);
+  return data.message?.content ?? "";
+}
+
 /** Liste les modèles installés dans Ollama. */
 export async function listModels(): Promise<OllamaModel[]> {
   const response = await fetch(`${OLLAMA_BASE_URL}/api/tags`, {

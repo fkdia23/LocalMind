@@ -5,6 +5,7 @@ import path from "path";
 import prisma from "@/lib/prisma";
 import { streamChat } from "@/lib/ollama";
 import { detectIntent, systemPromptFor } from "@/lib/intent";
+import { classifyClarification, clarificationIntro } from "@/lib/clarify";
 import { generateDocx } from "@/lib/docx";
 import { generatePdf } from "@/lib/pdf";
 import { encodeSSE, SSE_HEADERS } from "@/lib/sse";
@@ -23,6 +24,12 @@ interface ChatRequestBody {
   conversationId: string | null;
   message: string;
   model: string;
+  /** Passe 2 : on saute la classification (les réponses sont déjà fournies). */
+  skipClarification?: boolean;
+  /** Réponses retenues aux questions de clarification (pour persistance). */
+  clarificationAnswers?: Record<string, string>;
+  /** Intent forcé (passe 2 : dérivé du message original, pas des réponses). */
+  intentHint?: IntentType;
 }
 
 const ARTIFACTS_DIR = path.join(process.cwd(), "public", "artifacts");
@@ -38,7 +45,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     );
   }
 
-  const { message, model } = body;
+  const { message, model, skipClarification, clarificationAnswers, intentHint } =
+    body;
   let conversationId = body.conversationId;
 
   if (!message || !message.trim()) {
@@ -54,7 +62,9 @@ export async function POST(req: NextRequest): Promise<Response> {
     );
   }
 
-  const intent: IntentType = detectIntent(message);
+  // Passe 2 : on force l'intent du message original (les réponses formatées
+  // ne contiennent plus le verbe d'action qui permettrait de le détecter).
+  const intent: IntentType = intentHint ?? detectIntent(message);
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -87,6 +97,58 @@ export async function POST(req: NextRequest): Promise<Response> {
             content: message,
           },
         });
+
+        // 4. Passe 1 — Classification de clarification (two-pass prompting).
+        //    Seulement pour les intentions actionnables, et jamais en passe 2.
+        if (!skipClarification) {
+          const clarify = await classifyClarification(message, intent, model);
+          if (clarify.needsClarification) {
+            const intro = clarificationIntro(intent);
+
+            send(
+              encodeSSE({
+                type: "clarification",
+                intro,
+                questions: clarify.questions,
+                conversationId: cid,
+              }),
+            );
+
+            // Persiste le message assistant porteur des questions.
+            await prisma.message.create({
+              data: {
+                conversationId: cid,
+                role: "assistant",
+                content: intro,
+                clarification: JSON.stringify({
+                  questions: clarify.questions,
+                  answered: false,
+                }),
+              },
+            });
+
+            await prisma.conversation.update({
+              where: { id: cid },
+              data: { updatedAt: new Date() },
+            });
+
+            // On s'arrête ici : aucune génération tant que l'utilisateur
+            // n'a pas répondu (il renverra une requête skipClarification).
+            send(
+              encodeSSE({
+                type: "done",
+                fullContent: intro,
+                artifactUrl: null,
+                artifactType: null,
+                conversationId: cid,
+              }),
+            );
+            return;
+          }
+        } else if (clarificationAnswers) {
+          // Passe 2 — marque le précédent bloc de clarification comme répondu.
+          await markClarificationAnswered(cid, clarificationAnswers);
+        }
 
         // 5. Signaler le début d'un artifact si pertinent.
         const artifactType: ArtifactKind | null =
@@ -174,6 +236,41 @@ export async function POST(req: NextRequest): Promise<Response> {
   });
 
   return new Response(stream, { headers: SSE_HEADERS });
+}
+
+/**
+ * Passe 2 : retrouve le dernier message assistant porteur d'un bloc de
+ * clarification non répondu dans la conversation et le marque comme répondu,
+ * en y stockant les réponses retenues (pour l'affichage figé au reload).
+ */
+async function markClarificationAnswered(
+  conversationId: string,
+  answers: Record<string, string>,
+): Promise<void> {
+  const pending = await prisma.message.findFirst({
+    where: {
+      conversationId,
+      role: "assistant",
+      clarification: { not: null },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!pending?.clarification) return;
+
+  try {
+    const parsed = JSON.parse(pending.clarification) as {
+      answered?: boolean;
+    };
+    if (parsed.answered) return;
+    await prisma.message.update({
+      where: { id: pending.id },
+      data: {
+        clarification: JSON.stringify({ ...parsed, answered: true, answers }),
+      },
+    });
+  } catch {
+    /* clarification illisible : on ignore */
+  }
 }
 
 /**

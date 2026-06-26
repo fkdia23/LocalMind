@@ -43,6 +43,7 @@ export function ChatContainer({
     isStreaming,
     currentIntent,
     sendMessage,
+    submitClarification,
     error,
   } = useChat({
     conversationId,
@@ -81,6 +82,7 @@ export function ChatContainer({
             messages={messages}
             isStreaming={isStreaming}
             intent={currentIntent}
+            onSubmitClarification={submitClarification}
           />
           <div className="border-t border-border bg-background">
             <div className="mx-auto w-full max-w-3xl px-4 py-4">
